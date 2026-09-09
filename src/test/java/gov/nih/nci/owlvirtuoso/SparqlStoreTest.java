@@ -89,4 +89,19 @@ public class SparqlStoreTest {
             assertTrue("inserted triple should be queryable: " + t, store.contains(t));
         }
     }
+
+    @Test
+    public void revisionMarkerAdvancesWithData() throws Exception {
+        OWLOntology o = m.createOntology();
+        OWLAxiom axiom = restriction();
+        assertEquals(SparqlStore.NO_REVISION, store.lastAppliedRevision());
+
+        store.apply(ChangesetRdf.transform(add(o, axiom)), 5L);
+        assertEquals(5L, store.lastAppliedRevision());
+        assertTrue("data applied alongside the marker", store.size() > 0);
+
+        store.apply(ChangesetRdf.transform(remove(o, axiom)), 6L);
+        assertEquals(6L, store.lastAppliedRevision());
+        assertEquals("data graph empty; marker lives in the meta graph", 0L, store.size());
+    }
 }

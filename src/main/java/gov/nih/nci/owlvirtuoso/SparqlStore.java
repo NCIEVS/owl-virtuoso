@@ -27,9 +27,27 @@ public final class SparqlStore {
         this.graphIri = graphIri;
     }
 
-    /** Apply the changeset as one SPARQL Update (delete-then-insert) into the named graph. */
+    /** Sentinel for "no revision applied yet" / "do not touch the marker". */
+    public static final long NO_REVISION = -1L;
+
+    private static final String META_GRAPH = "urn:owl-virtuoso:meta";
+    private static final String LAST_REVISION = "urn:owl-virtuoso:lastAppliedRevision";
+    private static final String XSD_INTEGER = "http://www.w3.org/2001/XMLSchema#integer";
+
+    /** Apply a changeset without advancing the revision marker (e.g. tests). */
     public void apply(RdfChangeSet changes) {
-        String update = buildUpdate(changes);
+        apply(changes, NO_REVISION);
+    }
+
+    /**
+     * Apply the changeset as one SPARQL Update (delete-then-insert) into the named graph and, if a
+     * revision is given, advance the last-applied-revision marker as the final operation of the same
+     * request. Writing the marker last means a mid-request failure leaves it behind head, so the next
+     * startup replays the (idempotent) changesets from marker+1 — the recovery model from the
+     * server-as-transaction-boundary decision.
+     */
+    public void apply(RdfChangeSet changes, long revision) {
+        String update = buildUpdate(changes, revision);
         if (update.isEmpty()) {
             return;
         }
@@ -38,12 +56,40 @@ public final class SparqlStore {
         }
     }
 
-    /** The single SPARQL Update string for this changeset (delete first, then insert). */
-    String buildUpdate(RdfChangeSet changes) {
+    /** The single SPARQL Update string for this changeset (delete, insert, then marker). */
+    String buildUpdate(RdfChangeSet changes, long revision) {
         StringBuilder sb = new StringBuilder();
         appendData(sb, "DELETE DATA", changes.toDelete());
         appendData(sb, "INSERT DATA", changes.toInsert());
+        if (revision != NO_REVISION) {
+            appendRevisionMarker(sb, revision);
+        }
         return sb.toString();
+    }
+
+    private void appendRevisionMarker(StringBuilder sb, long revision) {
+        if (sb.length() > 0) {
+            sb.append(";\n");
+        }
+        sb.append("DELETE WHERE { GRAPH <").append(META_GRAPH).append("> { <").append(graphIri)
+            .append("> <").append(LAST_REVISION).append("> ?r } };\n");
+        sb.append("INSERT DATA { GRAPH <").append(META_GRAPH).append("> { <").append(graphIri)
+            .append("> <").append(LAST_REVISION).append("> \"").append(revision)
+            .append("\"^^<").append(XSD_INTEGER).append("> } }");
+    }
+
+    /** The highest revision fully applied to this graph, or {@link #NO_REVISION} if none. */
+    public long lastAppliedRevision() {
+        String q = "SELECT ?r WHERE { GRAPH <" + META_GRAPH + "> { <" + graphIri + "> <"
+            + LAST_REVISION + "> ?r } }";
+        try (RepositoryConnection conn = repository.getConnection()) {
+            TupleQueryResult r = conn.prepareTupleQuery(QueryLanguage.SPARQL, q).evaluate();
+            try {
+                return r.hasNext() ? Long.parseLong(r.next().getValue("r").stringValue()) : NO_REVISION;
+            } finally {
+                r.close();
+            }
+        }
     }
 
     private void appendData(StringBuilder sb, String op, Set<Triple> triples) {
