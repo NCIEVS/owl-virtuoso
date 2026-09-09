@@ -1,4 +1,4 @@
-package gov.nih.nci.evs.owlvirtuoso;
+package gov.nih.nci.owlvirtuoso;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
