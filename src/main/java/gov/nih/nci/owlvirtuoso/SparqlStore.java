@@ -40,6 +40,17 @@ public final class SparqlStore {
     }
 
     /**
+     * Empty the project's named graph (server-only). Used before a full reload of the graph from a
+     * freshly-written snapshot (squash / disaster recovery); the revision marker lives in a separate
+     * meta graph and is not touched here.
+     */
+    public void clearGraph() {
+        try (RepositoryConnection conn = repository.getConnection()) {
+            conn.prepareUpdate(QueryLanguage.SPARQL, "CLEAR SILENT GRAPH <" + graphIri + ">").execute();
+        }
+    }
+
+    /**
      * Apply the changeset as one SPARQL Update (delete-then-insert) into the named graph and, if a
      * revision is given, advance the last-applied-revision marker as the final operation of the same
      * request. Writing the marker last means a mid-request failure leaves it behind head, so the next
