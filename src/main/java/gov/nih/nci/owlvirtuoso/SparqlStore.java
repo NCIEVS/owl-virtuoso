@@ -67,6 +67,18 @@ public final class SparqlStore {
         }
     }
 
+    /**
+     * Materialize a derived projection into the named graph: empty it, then insert the changeset and
+     * set the revision marker in one Update. For a graph rebuilt from scratch on demand (e.g. the
+     * inferred hierarchy after a classify) rather than advanced incrementally. The clear and the
+     * insert are separate Updates, so a failure between them leaves a stale marker behind head and the
+     * next rebuild simply overwrites -- the projection is derived, never a source of truth.
+     */
+    public void replaceGraph(RdfChangeSet inserts, long revision) {
+        clearGraph();
+        apply(inserts, revision);
+    }
+
     /** The single SPARQL Update string for this changeset (delete, insert, then marker). */
     String buildUpdate(RdfChangeSet changes, long revision) {
         StringBuilder sb = new StringBuilder();

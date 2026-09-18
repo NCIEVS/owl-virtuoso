@@ -3,6 +3,8 @@ package gov.nih.nci.owlvirtuoso;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -84,6 +86,19 @@ public final class ChangesetRdf {
         insert.removeAll(cancelled);
         delete.removeAll(cancelled);
         return new RdfChangeSet(insert, delete);
+    }
+
+    /**
+     * An insert-only changeset rendering a set of axioms to triples -- for materializing a derived
+     * projection (e.g. the inferred hierarchy) into its own named graph in one shot, rather than an
+     * incremental add/remove diff.
+     */
+    public static RdfChangeSet insertsFor(Collection<? extends OWLAxiom> axioms) {
+        Set<Triple> insert = new LinkedHashSet<>();
+        for (OWLAxiom axiom : axioms) {
+            insert.addAll(axiomToTriples(axiom));
+        }
+        return new RdfChangeSet(insert, Collections.emptySet());
     }
 
     // matches the default RDFRendererBase wiring
