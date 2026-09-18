@@ -48,37 +48,62 @@ public final class ChangesetRdf {
     private ChangesetRdf() {
     }
 
+    /**
+     * Reusable renderer holding ONE manager + ontology, so rendering many axioms does not pay the
+     * cost of creating a fresh manager and ontology per axiom (the dominant cost of bulk-loading the
+     * whole ontology / writing a large inferred graph). Each axiom is still rendered with its own
+     * fresh blank-node counter and axiom-scoped skolem hash, so the output is identical to the
+     * per-axiom path (delete still matches a prior insert). Not thread-safe.
+     */
+    public static final class Renderer {
+        private final OWLOntologyManager manager = newManager();
+        private final OWLOntology ontology;
+
+        public Renderer() {
+            try {
+                ontology = manager.createOntology();
+            } catch (OWLOntologyCreationException e) {
+                throw new IllegalStateException("failed to create rendering ontology", e);
+            }
+        }
+
+        /** Deterministic skolemized triples for a single axiom (same axiom -&gt; identical set). */
+        public Set<Triple> render(OWLAxiom axiom) {
+            manager.addAxiom(ontology, axiom);
+            try {
+                // fresh counter per axiom => blank-node ids are stable for this axiom across renders
+                RDFTranslator translator = new RDFTranslator(manager, ontology, false,
+                    ANY_INDIVIDUAL, REIFY_ANNOTATED_AXIOMS, new AtomicInteger(1));
+                axiom.accept(translator);
+                String hash = sha256(axiom.toString());
+                Set<Triple> triples = new LinkedHashSet<>();
+                for (RDFTriple t : translator.getGraph().getAllTriples()) {
+                    triples.add(new Triple(term(t.getSubject(), hash), iri(t.getPredicate()),
+                        term(t.getObject(), hash)));
+                }
+                return triples;
+            } finally {
+                // leave the ontology empty so the next axiom renders in isolation, as a fresh one would
+                manager.removeAxiom(ontology, axiom);
+            }
+        }
+    }
+
     /** Deterministic skolemized triples for a single axiom (same axiom -&gt; identical set). */
     public static Set<Triple> axiomToTriples(OWLAxiom axiom) {
-        OWLOntologyManager manager = newManager();
-        try {
-            OWLOntology ontology = manager.createOntology();
-            manager.addAxiom(ontology, axiom);
-            // fresh counter per axiom => blank-node ids are stable for this axiom across renders
-            RDFTranslator translator = new RDFTranslator(manager, ontology, false,
-                ANY_INDIVIDUAL, REIFY_ANNOTATED_AXIOMS, new AtomicInteger(1));
-            axiom.accept(translator);
-            String hash = sha256(axiom.toString());
-            Set<Triple> triples = new LinkedHashSet<>();
-            for (RDFTriple t : translator.getGraph().getAllTriples()) {
-                triples.add(new Triple(term(t.getSubject(), hash), iri(t.getPredicate()),
-                    term(t.getObject(), hash)));
-            }
-            return triples;
-        } catch (OWLOntologyCreationException e) {
-            throw new IllegalStateException("failed to render axiom to RDF: " + axiom, e);
-        }
+        return new Renderer().render(axiom);
     }
 
     /** Split a changeset into triples to insert and delete, cancelling any that appear in both. */
     public static RdfChangeSet transform(List<? extends OWLOntologyChange> changes) {
+        Renderer renderer = new Renderer();
         Set<Triple> insert = new LinkedHashSet<>();
         Set<Triple> delete = new LinkedHashSet<>();
         for (OWLOntologyChange change : changes) {
             if (change.isAddAxiom()) {
-                insert.addAll(axiomToTriples(change.getAxiom()));
+                insert.addAll(renderer.render(change.getAxiom()));
             } else if (change.isRemoveAxiom()) {
-                delete.addAll(axiomToTriples(change.getAxiom()));
+                delete.addAll(renderer.render(change.getAxiom()));
             }
         }
         Set<Triple> cancelled = new LinkedHashSet<>(insert);
@@ -94,9 +119,10 @@ public final class ChangesetRdf {
      * incremental add/remove diff.
      */
     public static RdfChangeSet insertsFor(Collection<? extends OWLAxiom> axioms) {
+        Renderer renderer = new Renderer();
         Set<Triple> insert = new LinkedHashSet<>();
         for (OWLAxiom axiom : axioms) {
-            insert.addAll(axiomToTriples(axiom));
+            insert.addAll(renderer.render(axiom));
         }
         return new RdfChangeSet(insert, Collections.emptySet());
     }
