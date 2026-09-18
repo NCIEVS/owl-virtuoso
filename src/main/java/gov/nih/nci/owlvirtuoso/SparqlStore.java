@@ -1,5 +1,9 @@
 package gov.nih.nci.owlvirtuoso;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 
 import org.eclipse.rdf4j.query.QueryLanguage;
@@ -33,6 +37,10 @@ public final class SparqlStore {
     private static final String META_GRAPH = "urn:owl-virtuoso:meta";
     private static final String LAST_REVISION = "urn:owl-virtuoso:lastAppliedRevision";
     private static final String XSD_INTEGER = "http://www.w3.org/2001/XMLSchema#integer";
+
+    // Virtuoso's SPARQL compiler exhausts memory (SP030) on very large INSERT DATA statements, so a
+    // from-scratch projection is inserted in batches of at most this many triples per Update.
+    private static final int MAX_INSERT_BATCH = 500;
 
     /** Apply a changeset without advancing the revision marker (e.g. tests). */
     public void apply(RdfChangeSet changes) {
@@ -69,14 +77,22 @@ public final class SparqlStore {
 
     /**
      * Materialize a derived projection into the named graph: empty it, then insert the changeset and
-     * set the revision marker in one Update. For a graph rebuilt from scratch on demand (e.g. the
-     * inferred hierarchy after a classify) rather than advanced incrementally. The clear and the
-     * insert are separate Updates, so a failure between them leaves a stale marker behind head and the
-     * next rebuild simply overwrites -- the projection is derived, never a source of truth.
+     * set the revision marker. For a graph rebuilt from scratch on demand (e.g. the inferred hierarchy
+     * after a classify) rather than advanced incrementally. The inserts are chunked to stay under
+     * Virtuoso's statement-size limit, and the marker is written last, so a failure partway leaves a
+     * stale marker behind head and the next rebuild simply overwrites -- the projection is derived,
+     * never a source of truth.
      */
     public void replaceGraph(RdfChangeSet inserts, long revision) {
         clearGraph();
-        apply(inserts, revision);
+        List<Triple> triples = new ArrayList<>(inserts.toInsert());
+        for (int i = 0; i < triples.size(); i += MAX_INSERT_BATCH) {
+            Set<Triple> batch = new LinkedHashSet<>(
+                triples.subList(i, Math.min(i + MAX_INSERT_BATCH, triples.size())));
+            apply(new RdfChangeSet(batch, Collections.<Triple>emptySet()));
+        }
+        // Advance the marker as a final, separate op once every batch has landed.
+        apply(new RdfChangeSet(Collections.<Triple>emptySet(), Collections.<Triple>emptySet()), revision);
     }
 
     /** The single SPARQL Update string for this changeset (delete, insert, then marker). */
