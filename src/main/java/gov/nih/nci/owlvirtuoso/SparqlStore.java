@@ -59,6 +59,19 @@ public final class SparqlStore {
     }
 
     /**
+     * Fully remove the project's graph when the project itself is deleted (not merely rebuilt): drop
+     * the named graph and delete its last-applied-revision marker from the meta graph, so no orphaned
+     * triples or stale marker survive. Unlike {@link #clearGraph()} this also removes the marker.
+     */
+    public void dropGraph() {
+        String update = "DROP SILENT GRAPH <" + graphIri + ">;\n"
+            + "DELETE WHERE { GRAPH <" + META_GRAPH + "> { <" + graphIri + "> <" + LAST_REVISION + "> ?r } }";
+        try (RepositoryConnection conn = repository.getConnection()) {
+            conn.prepareUpdate(QueryLanguage.SPARQL, update).execute();
+        }
+    }
+
+    /**
      * Apply the changeset as one SPARQL Update (delete-then-insert) into the named graph and, if a
      * revision is given, advance the last-applied-revision marker as the final operation of the same
      * request. Writing the marker last means a mid-request failure leaves it behind head, so the next

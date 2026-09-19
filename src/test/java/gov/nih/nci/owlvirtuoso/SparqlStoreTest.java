@@ -104,4 +104,16 @@ public class SparqlStoreTest {
         assertEquals(6L, store.lastAppliedRevision());
         assertEquals("data graph empty; marker lives in the meta graph", 0L, store.size());
     }
+
+    @Test
+    public void dropGraphRemovesDataAndMarker() throws Exception {
+        OWLOntology o = m.createOntology();
+        store.apply(ChangesetRdf.transform(add(o, restriction())), 5L);
+        assertTrue("data present before drop", store.size() > 0);
+        assertEquals(5L, store.lastAppliedRevision());
+
+        store.dropGraph();
+        assertEquals("graph dropped", 0L, store.size());
+        assertEquals("marker removed too", SparqlStore.NO_REVISION, store.lastAppliedRevision());
+    }
 }
