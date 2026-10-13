@@ -42,6 +42,14 @@ public final class SparqlStore {
     // from-scratch projection is inserted in batches of at most this many triples per Update.
     private static final int MAX_INSERT_BATCH = 500;
 
+    // A DROP/CLEAR of a multi-million-triple graph exceeds Virtuoso's anytime timeout and returns
+    // partial results, leaving the graph partly populated. dropGraph instead deletes a fixed,
+    // server-selected slice per Update (each bounded delete completes well within the timeout) and
+    // loops until the graph is empty. The cap only guards against a non-terminating loop; each batch
+    // provably removes up to this many triples, so it is never reached in practice.
+    private static final int DELETE_BATCH = 100000;
+    private static final int MAX_DELETE_BATCHES = 100000;
+
     /** Apply a changeset without advancing the revision marker (e.g. tests). */
     public void apply(RdfChangeSet changes) {
         apply(changes, NO_REVISION);
@@ -64,10 +72,29 @@ public final class SparqlStore {
      * triples or stale marker survive. Unlike {@link #clearGraph()} this also removes the marker.
      */
     public void dropGraph() {
-        String update = "DROP SILENT GRAPH <" + graphIri + ">;\n"
-            + "DELETE WHERE { GRAPH <" + META_GRAPH + "> { <" + graphIri + "> <" + LAST_REVISION + "> ?r } }";
+        String deleteBatch = "DELETE { GRAPH <" + graphIri + "> { ?s ?p ?o } } WHERE { "
+            + "{ SELECT ?s ?p ?o WHERE { GRAPH <" + graphIri + "> { ?s ?p ?o } } LIMIT "
+            + DELETE_BATCH + " } }";
+        String probe = "SELECT ?s WHERE { GRAPH <" + graphIri + "> { ?s ?p ?o } } LIMIT 1";
         try (RepositoryConnection conn = repository.getConnection()) {
-            conn.prepareUpdate(QueryLanguage.SPARQL, update).execute();
+            int batches = 0;
+            while (batches < MAX_DELETE_BATCHES && hasRows(conn, probe)) {
+                conn.prepareUpdate(QueryLanguage.SPARQL, deleteBatch).execute();
+                batches++;
+            }
+            // The revision marker is a single statement in the small meta graph -- drop it directly.
+            conn.prepareUpdate(QueryLanguage.SPARQL,
+                "DELETE WHERE { GRAPH <" + META_GRAPH + "> { <" + graphIri + "> <" + LAST_REVISION + "> ?r } }")
+                .execute();
+        }
+    }
+
+    private boolean hasRows(RepositoryConnection conn, String selectLimit1) {
+        TupleQueryResult r = conn.prepareTupleQuery(QueryLanguage.SPARQL, selectLimit1).evaluate();
+        try {
+            return r.hasNext();
+        } finally {
+            r.close();
         }
     }
 
