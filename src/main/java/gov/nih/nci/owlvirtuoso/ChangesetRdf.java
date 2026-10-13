@@ -16,11 +16,16 @@ import org.semanticweb.owlapi.io.RDFNode;
 import org.semanticweb.owlapi.io.RDFResource;
 import org.semanticweb.owlapi.io.RDFResourceIRI;
 import org.semanticweb.owlapi.io.RDFTriple;
+import org.semanticweb.owlapi.model.AddOntologyAnnotation;
+import org.semanticweb.owlapi.model.AnnotationChange;
+import org.semanticweb.owlapi.model.IRI;
+import org.semanticweb.owlapi.model.OWLAnnotation;
 import org.semanticweb.owlapi.model.OWLAxiom;
 import org.semanticweb.owlapi.model.OWLOntology;
 import org.semanticweb.owlapi.model.OWLOntologyChange;
 import org.semanticweb.owlapi.model.OWLOntologyCreationException;
 import org.semanticweb.owlapi.model.OWLOntologyManager;
+import org.semanticweb.owlapi.model.RemoveOntologyAnnotation;
 import org.semanticweb.owlapi.rdf.model.RDFTranslator;
 import org.semanticweb.owlapi.util.AxiomAppearance;
 import org.semanticweb.owlapi.util.IndividualAppearance;
@@ -87,6 +92,17 @@ public final class ChangesetRdf {
                 manager.removeAxiom(ontology, axiom);
             }
         }
+
+        /**
+         * Triples for an ontology-level annotation, rendered as an annotation assertion on the
+         * ontology IRI -- which produces the identical {@code <ont> <prop> <value>} triple and reads
+         * back as an ontology annotation (the subject is typed owl:Ontology). Ontology annotations
+         * are not axioms, so without this they never reach the graph.
+         */
+        public Set<Triple> renderOntologyAnnotation(IRI ontologyIri, OWLAnnotation annotation) {
+            return render(manager.getOWLDataFactory().getOWLAnnotationAssertionAxiom(
+                annotation.getProperty(), ontologyIri, annotation.getValue(), annotation.getAnnotations()));
+        }
     }
 
     /** Deterministic skolemized triples for a single axiom (same axiom -&gt; identical set). */
@@ -104,6 +120,10 @@ public final class ChangesetRdf {
                 insert.addAll(renderer.render(change.getAxiom()));
             } else if (change.isRemoveAxiom()) {
                 delete.addAll(renderer.render(change.getAxiom()));
+            } else if (change instanceof AddOntologyAnnotation) {
+                ontologyAnnotationTriples(renderer, (AnnotationChange) change, insert);
+            } else if (change instanceof RemoveOntologyAnnotation) {
+                ontologyAnnotationTriples(renderer, (AnnotationChange) change, delete);
             }
         }
         Set<Triple> cancelled = new LinkedHashSet<>(insert);
@@ -111,6 +131,14 @@ public final class ChangesetRdf {
         insert.removeAll(cancelled);
         delete.removeAll(cancelled);
         return new RdfChangeSet(insert, delete);
+    }
+
+    private static void ontologyAnnotationTriples(Renderer renderer, AnnotationChange change,
+            Set<Triple> target) {
+        if (change.getOntology().getOntologyID().getOntologyIRI().isPresent()) {
+            IRI ontologyIri = change.getOntology().getOntologyID().getOntologyIRI().get();
+            target.addAll(renderer.renderOntologyAnnotation(ontologyIri, change.getAnnotation()));
+        }
     }
 
     /**
